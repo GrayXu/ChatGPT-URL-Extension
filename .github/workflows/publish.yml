@@ -1,4 +1,4 @@
-name: 發布至 Chrome Web Store
+name: Release Extension Package
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       - main
 
 jobs:
-  publish:
+  publish-release:
     runs-on: windows-latest
 
     permissions:
@@ -16,18 +16,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 設定 Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: 取得版本號
+      - name: Read version from manifest
         id: get_version
         run: |
           $version = (Get-Content manifest.json | ConvertFrom-Json).version
           echo "version=$version" >> $env:GITHUB_OUTPUT
 
-      - name: 建立 GitHub Release
+      - name: Create GitHub release
         id: create_release
         uses: softprops/action-gh-release@v1
         with:
@@ -36,22 +36,13 @@ jobs:
           draft: false
           prerelease: false
 
-      - name: 建立 ZIP 封裝檔
+      - name: Build ZIP package
         run: |
           $filePath = "ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip"
           7z a $filePath images scripts manifest.json README.md readme_cn.md
 
-      - name: 上傳 Release 附件
+      - name: Upload release asset
         uses: softprops/action-gh-release@v1
         with:
           tag_name: v${{ steps.get_version.outputs.version }}
           files: ./ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip
-
-      - name: 發布至 Chrome Web Store
-        uses: mnao305/chrome-extension-upload@v4.0.1
-        with:
-          file-path: 'ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip'
-          extension-id: ${{ secrets.EXTENSION_ID }}
-          client-id: ${{ secrets.CLIENT_ID }}
-          client-secret: ${{ secrets.CLIENT_SECRET }}
-          refresh-token: ${{ secrets.REFRESH_TOKEN }}
