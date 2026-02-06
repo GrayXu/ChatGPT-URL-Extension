@@ -1,8 +1,8 @@
-# ChatGPTUrlExtension
+# ChatGPT-URL-Extension
 
 [![中文文档](https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-blue)](./readme_cn.md)
 
-`ChatGPTUrlExtension` is a browser extension focused on one thing:  
+`ChatGPT-URL-Extension` is a browser extension focused on one thing:  
 **use URL hash parameters so you can trigger different types of ChatGPT conversations directly from your browser address bar**.
 
 For example, you can configure Chrome custom search with `https://chatgpt.com/#prompt=%s&autoSubmit=1&extendedthink=1` to quickly start an extended thinking chat.  
