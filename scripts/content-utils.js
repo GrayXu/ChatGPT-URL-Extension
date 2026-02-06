@@ -1,53 +1,20 @@
-(function (root, factory) {
-    "use strict";
-
-    // UMD wrapper:
-    // - Browser (content script): attaches to `window.ChatGPTToolkitContentUtils`
-    // - Node (unit tests): `module.exports = ...`
-    if (typeof module === "object" && typeof module.exports === "object") {
-        module.exports = factory();
-    } else {
-        root.ChatGPTToolkitContentUtils = factory();
-    }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+(function () {
     "use strict";
 
     /**
-     * Base64 helpers that work in both Browser and Node.
-     *
-     * Note:
-     * - In browsers we prefer `atob`/`btoa`.
-     * - In Node we fall back to `Buffer`.
-     * - We intentionally validate padding/length in Node to mimic `atob` throwing.
+     * Base64 helpers for browser content script.
      */
     function base64EncodeBytes(bytes) {
-        if (typeof btoa === "function") {
-            let binary = "";
-            for (const byte of bytes) binary += String.fromCharCode(byte);
-            return btoa(binary);
-        }
-
-        // Node fallback
-        // eslint-disable-next-line no-undef
-        return Buffer.from(bytes).toString("base64");
+        let binary = "";
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        return btoa(binary);
     }
 
     function base64DecodeToBytes(base64) {
-        if (typeof atob === "function") {
-            const binary = atob(base64);
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            return bytes;
-        }
-
-        // Node fallback (try to mimic browser `atob` strictness)
-        // `atob` throws when the length isn't a multiple of 4.
-        if (base64.length % 4 !== 0) {
-            throw new Error("InvalidCharacterError: The string to be decoded is not correctly encoded.");
-        }
-
-        // eslint-disable-next-line no-undef
-        return new Uint8Array(Buffer.from(base64, "base64"));
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
     }
 
     function b64EncodeUnicode(str) {
@@ -223,7 +190,8 @@
         };
     }
 
-    return {
+    const root = typeof globalThis !== "undefined" ? globalThis : window;
+    root.ChatGPTToolkitContentUtils = {
         b64EncodeUnicode,
         b64DecodeUnicode,
         isBase64Unicode,
@@ -231,4 +199,4 @@
         flexiblePromptDetection,
         parseToolkitHash,
     };
-});
+})();

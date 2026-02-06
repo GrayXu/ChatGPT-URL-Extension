@@ -45,12 +45,6 @@ Open ChatGPT page console and filter:
 - `[ChatGPTToolkit][model]`
 - `[ChatGPTToolkit][model][trace]` (when `debugModel=1`)
 
-## Development
-
-```bash
-npm test
-```
-
 ## Ref
 
 Forked from [doggy8088/ChatGPTToolkit](https://github.com/doggy8088/ChatGPTToolkitExtension)

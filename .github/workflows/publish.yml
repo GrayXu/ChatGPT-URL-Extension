@@ -38,19 +38,19 @@ jobs:
 
       - name: 建立 ZIP 封裝檔
         run: |
-          $filePath = "ChatGPTUrlExtension_v${{ steps.get_version.outputs.version }}.zip"
+          $filePath = "ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip"
           7z a $filePath images scripts manifest.json README.md readme_cn.md
 
       - name: 上傳 Release 附件
         uses: softprops/action-gh-release@v1
         with:
           tag_name: v${{ steps.get_version.outputs.version }}
-          files: ./ChatGPTUrlExtension_v${{ steps.get_version.outputs.version }}.zip
+          files: ./ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip
 
       - name: 發布至 Chrome Web Store
         uses: mnao305/chrome-extension-upload@v4.0.1
         with:
-          file-path: 'ChatGPTUrlExtension_v${{ steps.get_version.outputs.version }}.zip'
+          file-path: 'ChatGPT-URL-Extension_v${{ steps.get_version.outputs.version }}.zip'
           extension-id: ${{ secrets.EXTENSION_ID }}
           client-id: ${{ secrets.CLIENT_ID }}
           client-secret: ${{ secrets.CLIENT_SECRET }}

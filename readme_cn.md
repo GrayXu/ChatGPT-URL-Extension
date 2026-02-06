@@ -44,12 +44,6 @@
 - `[ChatGPTToolkit][model]`
 - `[ChatGPTToolkit][model][trace]`（`debugModel=1` 时）
 
-## 本地开发
-
-```bash
-npm test
-```
-
 ## Ref
 
 Forked from [doggy8088/ChatGPTToolkit](https://github.com/doggy8088/ChatGPTToolkitExtension)
