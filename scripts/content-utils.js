@@ -106,8 +106,6 @@
         const knownParamKeys = new Set([
             "prompt",
             "autoSubmit",
-            "pasteImage",
-            "tool",
             "think",
             "extendedthink",
             "debugModel",
@@ -185,8 +183,6 @@
 
         let prompt = qs.get("prompt");
         const autoSubmit = qs.get("autoSubmit") === "1" || qs.get("autoSubmit") === "true";
-        const pasteImage = qs.get("pasteImage") === "1" || qs.get("pasteImage") === "true";
-        const tool = (qs.get("tool") || "").toLowerCase();
         const thinkSpecified = qs.has("think");
         const extendedThinkSpecified = qs.has("extendedthink");
         const think = thinkSpecified && (qs.get("think") === "1" || (qs.get("think") || "").toLowerCase() === "true");
@@ -217,8 +213,6 @@
         return {
             prompt,
             autoSubmit,
-            pasteImage,
-            tool,
             think,
             thinkSpecified,
             extendedThink,

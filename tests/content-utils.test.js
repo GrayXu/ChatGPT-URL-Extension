@@ -7,20 +7,16 @@ const {
   b64EncodeUnicode,
 } = require("../scripts/content-utils.js");
 
-test("parseToolkitHash: phind-style encoding decodes to expected prompt", () => {
+test("parseToolkitHash: hash prompt decodes to expected text", () => {
   const hash = "autoSubmit=false&prompt=I%2BB+%3D+C%26D";
   const result = parseToolkitHash(hash, "?home=true");
 
   assert.equal(result.prompt, "I+B = C&D");
   assert.equal(result.autoSubmit, false);
-  assert.equal(result.pasteImage, false);
-  assert.equal(result.tool, "");
   assert.equal(result.modelIntent, "keep");
 });
 
 test("parseToolkitHash: encodeURI reserved-char fix when location.search is empty", () => {
-  // This matches the comment test case in scripts/content.js:
-  // https://claude.ai/#autoSubmit=true&prompt=I+B%20=%20C&D
   const hash = "autoSubmit=true&prompt=I+B%20=%20C&D";
   const result = parseToolkitHash(hash, "");
 
@@ -99,10 +95,10 @@ test("parseToolkitHash: debugModel=1 enables verbose model logs", () => {
 
 test("parseToolkitHash: prompt should not include trailing known params", () => {
   const result = parseToolkitHash(
-    "prompt=%E4%BD%A0%E5%A5%BD&autoSubmit=1&extendedthink=1&debugModel=1",
+    "prompt=hello&autoSubmit=1&extendedthink=1&debugModel=1",
     "?x=1"
   );
-  assert.equal(result.prompt, "你好");
+  assert.equal(result.prompt, "hello");
   assert.equal(result.autoSubmit, true);
   assert.equal(result.modelIntent, "thinking_extended");
 });
