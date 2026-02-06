@@ -115,20 +115,12 @@
     // ---------------------------------------------------------------------
     let featureToggles = {
         autoFill: true,           // Default: enabled
-        customPrompts: true,      // Default: enabled
-        doubleClickEdit: true,    // Default: enabled
-        autoContinue: true,       // Default: enabled
-        markmap: true,            // Default: enabled
         ctrlEnter: true           // Default: enabled
     };
 
     // Feature toggle mapping for storage keys
     const FEATURE_TOGGLE_KEYS = {
         autoFill: 'chatgpttoolkit.featureToggle.autoFill',
-        customPrompts: 'chatgpttoolkit.featureToggle.customPrompts',
-        doubleClickEdit: 'chatgpttoolkit.featureToggle.doubleClickEdit',
-        autoContinue: 'chatgpttoolkit.featureToggle.autoContinue',
-        markmap: 'chatgpttoolkit.featureToggle.markmap',
         ctrlEnter: 'chatgpttoolkit.featureToggle.ctrlEnter'
     };
 
@@ -153,6 +145,28 @@
     let pasteImage = false;
     let tool = '';
     let pastingImage = false;
+    let modelIntent = 'keep';
+    let think = false;
+    let thinkSpecified = false;
+    let extendedThink = false;
+    let extendedThinkSpecified = false;
+    let modelPreferenceRequired = false;
+    let modelPreferenceDone = true;
+    let modelPreferenceInProgress = false;
+    let modelPreferenceAttempts = 0;
+    let modelPreferenceWaitLogTs = 0;
+    let modelVerboseDebug = false;
+    const MAX_MODEL_PREFERENCE_ATTEMPTS = 200;
+
+    function modelLog(...args) {
+        if (!debug && !modelVerboseDebug) return;
+        console.log('[ChatGPTToolkit][model]', ...args);
+    }
+
+    function modelTrace(...args) {
+        if (!modelVerboseDebug) return;
+        console.log('[ChatGPTToolkit][model][trace]', ...args);
+    }
 
     const getParamsFromHash = () => {
         // 解析 hash 中的查詢字串並取得所需的參數
@@ -168,14 +182,31 @@
         autoSubmit = parsed.autoSubmit;
         pasteImage = parsed.pasteImage;
         tool = parsed.tool;
+        modelIntent = parsed.modelIntent || 'keep';
+        think = !!parsed.think;
+        thinkSpecified = !!parsed.thinkSpecified;
+        extendedThink = !!parsed.extendedThink;
+        extendedThinkSpecified = !!parsed.extendedThinkSpecified;
+        modelVerboseDebug = !!parsed.debugModel;
+        modelPreferenceRequired = modelIntent !== 'keep';
+        modelPreferenceDone = !modelPreferenceRequired;
+        modelPreferenceAttempts = 0;
+        modelPreferenceWaitLogTs = 0;
 
         if (debug) console.log('prompt: ', prompt);
         if (debug) console.log('autoSubmit: ', autoSubmit);
         if (debug) console.log('pasteImage: ', pasteImage);
         if (debug) console.log('tool: ', tool);
+        modelLog('intent:', modelIntent, {
+            think,
+            thinkSpecified,
+            extendedThink,
+            extendedThinkSpecified,
+            modelVerboseDebug,
+        });
 
-        // 沒有 prompt 也沒有 tool 就不處理了
-        if (!prompt && !tool) {
+        // 沒有 prompt、沒有 tool，且沒有模型偏好時就不處理
+        if (!prompt && !tool && modelIntent === 'keep') {
             return [null, false, false];
         }
 
@@ -471,7 +502,300 @@
 
             // 如果有 autoSubmit 參數，並且值為 true，就等初始按鈕加入之後才能自動送出，因為還有可能會貼上圖片
 
-            history.replaceState({}, document.title, window.location.pathname + window.location.search);
+            clearHash();
+        } else if (modelIntent !== 'keep') {
+            clearHash();
+        }
+    }
+
+    function normalizeText(value) {
+        return (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    function isElementVisible(element) {
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+
+    function collectVisibleMenuActionElements() {
+        const menuRoots = [
+            ...document.querySelectorAll('[role="menu"], [data-radix-menu-content], [data-radix-popper-content-wrapper]')
+        ].filter(isElementVisible);
+
+        if (menuRoots.length === 0) {
+            return [];
+        }
+
+        const elements = [];
+        menuRoots.forEach(root => {
+            elements.push(...root.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [data-radix-collection-item]'));
+        });
+
+        return elements.filter(isElementVisible);
+    }
+
+    function findElementByTextTokens(elements, includeTokens, excludeTokens = []) {
+        return elements.find(element => {
+            const text = normalizeText(
+                `${element.innerText || element.textContent || ''} ${element.getAttribute('aria-label') || ''}`
+            );
+            if (!text) return false;
+
+            const containsIncludeToken = includeTokens.some(token => text.includes(token));
+            if (!containsIncludeToken) return false;
+
+            const containsExcludeToken = excludeTokens.some(token => text.includes(token));
+            return !containsExcludeToken;
+        });
+    }
+
+    function getModelSwitcherButton() {
+        const selectors = [
+            'button[data-testid="model-switcher-dropdown-button"]',
+            'button[aria-label*="模型选择器"]',
+            'button[aria-label*="model switcher"]',
+            'button[aria-label*="切换模型"]',
+            'button[aria-label*="switch model"]',
+        ];
+
+        for (const selector of selectors) {
+            const candidates = [...document.querySelectorAll(selector)].filter(isElementVisible);
+            if (candidates.length > 0) {
+                return candidates[0];
+            }
+        }
+        return null;
+    }
+
+    function isModelMenuOpenByButtonState(button) {
+        if (!button) return false;
+        return button.getAttribute('aria-expanded') === 'true' || button.getAttribute('data-state') === 'open';
+    }
+
+    function getCurrentChatGPTModelMode() {
+        const switcher = getModelSwitcherButton();
+        if (!switcher) return 'unknown';
+
+        const text = normalizeText(
+            `${switcher.getAttribute('aria-label') || ''} ${switcher.innerText || switcher.textContent || ''}`
+        );
+        if (text.includes('instant')) return 'instant';
+        if (text.includes('thinking') || text.includes('思考')) return 'thinking';
+        return 'auto';
+    }
+
+    async function openModelSwitcherMenu() {
+        const switcher = getModelSwitcherButton();
+        if (!switcher) {
+            modelLog('cannot open model menu: switcher button not found');
+            return false;
+        }
+
+        modelTrace('model switcher expanded before open:', switcher.getAttribute('aria-expanded'));
+        if (isModelMenuOpenByButtonState(switcher)) {
+            return true;
+        }
+
+        const attemptOpen = async () => {
+            switcher.focus();
+            switcher.click();
+            await delay(180);
+            if (isModelMenuOpenByButtonState(switcher)) return true;
+            if (collectVisibleMenuActionElements().length > 0) return true;
+
+            switcher.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            switcher.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+            switcher.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            switcher.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+            await delay(180);
+
+            return isModelMenuOpenByButtonState(switcher) || collectVisibleMenuActionElements().length > 0;
+        };
+
+        const opened = await attemptOpen();
+        if (!opened) {
+            modelTrace('model switcher did not open after click/keyboard attempts');
+            return false;
+        }
+
+        modelTrace('model switcher expanded after open:', switcher.getAttribute('aria-expanded'));
+        return true;
+    }
+
+    async function selectChatGPTModelMode(targetMode) {
+        const opened = await openModelSwitcherMenu();
+        if (!opened) return false;
+
+        let candidates = [];
+        for (let i = 0; i < 8; i++) {
+            candidates = collectVisibleMenuActionElements();
+            if (candidates.length > 0) break;
+            await delay(120);
+        }
+        if (candidates.length === 0) {
+            modelLog('model menu options not found');
+            return false;
+        }
+        modelTrace('model menu candidate count:', candidates.length);
+        modelTrace('model menu candidates:', candidates.map(c => normalizeText(`${c.innerText || c.textContent || ''} ${c.getAttribute('aria-label') || ''}`)));
+
+        const includeTokens = targetMode === 'instant'
+            ? ['instant']
+            : ['thinking', '思考'];
+
+        const target = findElementByTextTokens(candidates, includeTokens);
+        if (!target) {
+            modelLog('target model option not found:', targetMode);
+            return false;
+        }
+
+        target.click();
+        await delay(180);
+
+        const currentMode = getCurrentChatGPTModelMode();
+        if (targetMode === 'instant') return currentMode === 'instant';
+        return currentMode === 'thinking';
+    }
+
+    function getThinkingPillButton() {
+        const pills = [...document.querySelectorAll('button.__composer-pill')].filter(isElementVisible);
+        return pills.find(pill => {
+            const text = normalizeText(
+                `${pill.innerText || pill.textContent || ''} ${pill.getAttribute('aria-label') || ''}`
+            );
+            return text.includes('thinking')
+                || text.includes('思考')
+                || text.includes('发散')
+                || text.includes('發散')
+                || text.includes('extended');
+        }) || null;
+    }
+
+    function getThinkingStrengthMode() {
+        const pill = getThinkingPillButton();
+        if (!pill) return 'none';
+
+        const text = normalizeText(
+            `${pill.innerText || pill.textContent || ''} ${pill.getAttribute('aria-label') || ''}`
+        );
+        if (text.includes('发散') || text.includes('發散') || text.includes('extended')) {
+            return 'extended';
+        }
+        return 'default';
+    }
+
+    async function selectThinkingStrengthMode(targetStrength) {
+        const pill = getThinkingPillButton();
+        if (!pill) {
+            modelLog('thinking pill not found');
+            return false;
+        }
+
+        if (pill.getAttribute('aria-expanded') !== 'true') {
+            pill.click();
+            await delay(120);
+        }
+
+        let candidates = [];
+        const controlsId = pill.getAttribute('aria-controls');
+        if (controlsId) {
+            const menuRoot = document.getElementById(controlsId);
+            if (menuRoot && isElementVisible(menuRoot)) {
+                candidates = [
+                    ...menuRoot.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [data-radix-collection-item]')
+                ].filter(isElementVisible);
+            }
+        }
+
+        for (let i = 0; i < 8 && candidates.length === 0; i++) {
+            candidates = collectVisibleMenuActionElements();
+            if (candidates.length > 0) break;
+            await delay(120);
+        }
+        if (candidates.length === 0) {
+            modelLog('thinking strength menu options not found');
+            return false;
+        }
+        modelTrace('thinking strength candidate count:', candidates.length);
+        modelTrace('thinking strength candidates:', candidates.map(c => normalizeText(`${c.innerText || c.textContent || ''} ${c.getAttribute('aria-label') || ''}`)));
+
+        let target;
+        if (targetStrength === 'extended') {
+            target = findElementByTextTokens(candidates, ['发散', '發散', 'extended']);
+        } else {
+            target = findElementByTextTokens(
+                candidates,
+                ['默认', '預設', 'default', '思考', 'thinking'],
+                ['发散', '發散', 'extended']
+            );
+        }
+
+        if (!target) {
+            modelLog('target thinking strength option not found:', targetStrength);
+            return false;
+        }
+
+        target.click();
+        await delay(180);
+        return getThinkingStrengthMode() === targetStrength;
+    }
+
+    async function maybeApplyChatGPTModelPreference() {
+        if (!modelPreferenceRequired || modelPreferenceDone || modelPreferenceInProgress) return;
+        if (modelPreferenceAttempts >= MAX_MODEL_PREFERENCE_ATTEMPTS) {
+            modelPreferenceDone = true;
+            modelLog('fallback: max attempts reached, keep autosubmit only');
+            return;
+        }
+
+        modelPreferenceInProgress = true;
+        modelPreferenceAttempts += 1;
+
+        try {
+            modelLog(`attempt ${modelPreferenceAttempts}/${MAX_MODEL_PREFERENCE_ATTEMPTS}`, 'intent:', modelIntent);
+
+            const targetMode = modelIntent === 'instant' ? 'instant' : 'thinking';
+            let currentMode = getCurrentChatGPTModelMode();
+            modelLog('current mode:', currentMode, 'target mode:', targetMode);
+
+            if (currentMode !== targetMode) {
+                const modeChanged = await selectChatGPTModelMode(targetMode);
+                if (!modeChanged) {
+                    modelLog('model mode switch failed');
+                    return;
+                }
+                currentMode = getCurrentChatGPTModelMode();
+                modelLog('model mode after switch:', currentMode);
+            }
+
+            if (targetMode === 'thinking') {
+                const targetStrength = modelIntent === 'thinking_extended' ? 'extended' : 'default';
+                const currentStrength = getThinkingStrengthMode();
+                modelLog('current thinking strength:', currentStrength, 'target strength:', targetStrength);
+
+                if (currentStrength !== targetStrength) {
+                    const strengthChanged = await selectThinkingStrengthMode(targetStrength);
+                    if (!strengthChanged) {
+                        modelLog('thinking strength switch failed');
+                        return;
+                    }
+                    modelLog('thinking strength after switch:', getThinkingStrengthMode());
+                }
+            }
+
+            modelPreferenceDone = true;
+            modelLog('model preference applied successfully');
+        } catch (error) {
+            modelLog('model preference apply error:', error);
+        } finally {
+            if (!modelPreferenceDone && modelPreferenceAttempts >= MAX_MODEL_PREFERENCE_ATTEMPTS) {
+                modelPreferenceDone = true;
+                modelLog('fallback: switch failed repeatedly, keep autosubmit only');
+            }
+            modelPreferenceInProgress = false;
         }
     }
 
@@ -523,218 +847,6 @@
         return new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    const StartMonitoringResponse = () => {
-        // Check if customPrompts feature is enabled
-        if (!featureToggles.customPrompts) {
-            if (debug) console.log('[ChatGPTToolkit] Custom prompts feature is disabled');
-            return;
-        }
-
-        // 預設的回應按鈕
-        let defaultManualSubmitText = [];
-
-        let lastBlock;
-
-        const currentLocale = chrome.i18n?.getUILanguage();
-        if (currentLocale) {
-            if (currentLocale == 'zh-TW') {
-                // exemplify
-                defaultManualSubmitText.push({ title: "舉例說明", prompt: "請舉例說明" });
-                // expand
-                defaultManualSubmitText.push({ title: "提供細節", prompt: "請提供更多細節說明" });
-                // translate to TC
-                defaultManualSubmitText.push({ title: "翻譯成繁中", prompt: "請將上述回應內容翻譯成臺灣常用的正體中文" });
-                // translate to EN
-                defaultManualSubmitText.push({ title: "翻譯成英文", prompt: "Please translate the above response into English." });
-            }
-            else if (currentLocale == 'ja') {
-                // exemplify
-                defaultManualSubmitText.push({ title: "例えば", prompt: "例を挙げて説明して" });
-                // expand
-                defaultManualSubmitText.push({ title: "詳細説明", prompt: "もっと詳細に説明して" });
-                // translate to JP
-                defaultManualSubmitText.push({ title: "日本語に翻訳", prompt: "上述の返答内容を日本語に翻訳して" });
-                // translate to EN
-                defaultManualSubmitText.push({ title: "英語に翻訳", prompt: "Please translate the above response into English." });
-            }
-            else {
-                // exemplify
-                defaultManualSubmitText.push({ title: "More Examples", prompt: "Could you please provide me with more examples?" });
-                // expand
-                defaultManualSubmitText.push({ title: "More Details", prompt: "Could you please provide me with more details?" });
-                // translate to EN
-                defaultManualSubmitText.push({ title: "Translate to English", prompt: "Please translate the above response into English." });
-            }
-        }
-
-        const customPrompts = localStorage.getItem('chatgpttoolkit.customPrompts');
-        if (customPrompts) {
-            defaultManualSubmitText = [];
-            JSON.parse(customPrompts).forEach((item) => {
-                const isItemEnabled = !item.hasOwnProperty('enabled') || item.enabled;
-                const isItemInitial = !!item.hasOwnProperty('initial') || item.initial;
-                if (isItemEnabled && !isItemInitial && !!item.title && !!item.prompt) {
-                    defaultManualSubmitText.push(item);
-                }
-            });
-        }
-
-        let mutationObserverTimer = undefined;
-        const obs = new MutationObserver(() => {
-
-            // 尋找聊天記錄的最後一筆，用來插入按鈕
-            const talkBlocks = [...document.querySelectorAll('div[data-message-author-role="assistant"]')];
-            if (!talkBlocks || !talkBlocks.length) {
-                return;
-            }
-
-            if (location.pathname.startsWith('/gpts/editor')) {
-                return;
-            }
-
-            // console.log(mutationObserverTimer)
-            clearTimeout(mutationObserverTimer);
-            mutationObserverTimer = setTimeout(() => {
-
-                // 先停止觀察，避免自訂畫面變更被觀察到
-                stop();
-
-                // 重新建立回應按鈕
-                rebuild_buttons();
-
-                // Check if autoContinue feature is enabled
-                if (featureToggles.autoContinue) {
-                    // 找到繼續生成的按鈕，並點擊讓 ChatGPT 繼續生成回應
-                    var btnContinue = [...document.querySelectorAll('button')].filter(e => e.innerText.trim() == '繼續生成' || e.innerText.trim() == 'Continue generating' || e.innerText.trim() == '生成を続ける')
-                    if (btnContinue && btnContinue.length > 0) {
-                        btnContinue[0].click();
-                    }
-                }
-
-                // 重新開始觀察
-                start();
-
-            }, 0);
-
-        });
-
-        function rebuild_buttons() {
-
-            const talkBlocks = [...document.querySelectorAll('div[data-message-author-role="assistant"]')];
-
-            let buttonsAreas = document.querySelectorAll('#custom-chatgpt-magic-box-buttons');
-
-            // 如果正在回答問題中，就不要出現這些按鈕
-            let stopButton = document.querySelector('button[data-testid="stop-button"]');
-            if (stopButton) {
-                buttonsAreas?.forEach((item) => {
-                    item.remove();
-                });
-                return;
-            }
-
-            // 如果還沒有輸入框，也不要顯示按鈕
-            const promptTextarea = document.getElementById("prompt-textarea");
-            if (!promptTextarea) {
-                buttonsAreas?.forEach((item) => {
-                    item.remove();
-                });
-                return;
-            }
-
-            // 如果因為編輯先前的提示導致整體 DOM 結構改變，就重建 Buttons
-            if (lastBlock != talkBlocks[talkBlocks.length - 1]) {
-                buttonsAreas?.forEach((item) => {
-                    item.remove();
-                });
-            }
-
-            buttonsAreas = document.querySelectorAll('#custom-chatgpt-magic-box-buttons');
-            if (buttonsAreas.length > 0) {
-                return;
-            }
-
-            // create a new buttons area
-            let buttonsArea = document.createElement("div");
-            buttonsArea.id = "custom-chatgpt-magic-box-buttons";
-            buttonsArea.classList = "custom-buttons-area text-base m-auto md:max-w-2xl lg:max-w-2xl xl:max-w-3xl p-4 md:py-6 flex lg:px-0";
-            buttonsArea.style.overflowY = "auto";
-            buttonsArea.style.display = "flex";
-            buttonsArea.style.flexWrap = "wrap";
-            buttonsArea.style.paddingTop = "0.75rem";
-            buttonsArea.style.paddingLeft = "calc(30px + 0.75rem)";
-
-            // add buttons to buttonsArea
-            defaultManualSubmitText.forEach((item) => {
-                const autoPasteEnabled = !!item.hasOwnProperty('autoPaste') || item.autoPaste;
-
-                const customButton = document.createElement("button");
-                customButton.style.border = "1px solid #d1d5db";
-                customButton.style.borderRadius = "5px";
-                customButton.style.padding = "0.5rem 1rem";
-                customButton.style.margin = "0.5rem";
-
-                customButton.title = item.altText;
-                customButton.innerText = item.title;
-                customButton.addEventListener("click", () => {
-                    if (autoPasteEnabled) {
-                        navigator.clipboard.readText().then((text) => {
-                            text = text.trim();
-                            if (!!text) {
-                                fillPrompt(item.prompt + text, true);
-                            } else {
-                                fillPrompt(item.prompt, false);
-                            }
-                        });
-                    } else {
-                        fillPrompt(item.prompt, item.autoSubmit);
-                    }
-                });
-
-                buttonsArea.append(customButton);
-            });
-
-            if (talkBlocks.length > 0) {
-                lastBlock = talkBlocks[talkBlocks.length - 1];
-                lastBlock.after(buttonsArea);
-            }
-
-            // Check if markmap feature is enabled
-            if (featureToggles.markmap) {
-                const mdLabels = [...document.querySelectorAll('div')]
-                    .filter(el => el.textContent.trim().toLowerCase() === 'markdown');
-
-                mdLabels.forEach((mdLabel) => {
-                    add_markmap_button(mdLabel);
-                });
-            }
-        }
-
-        const start = () => {
-            // console.log('ChatGPT: Start Monitoring')
-            obs.observe(document.body, {
-                childList: true,
-                attributes: true,
-                subtree: true,
-            });
-        };
-
-        const stop = () => {
-            // console.log('ChatGPT: Stop Monitoring')
-            obs.disconnect();
-        };
-
-        rebuild_buttons();
-
-        start();
-
-    };
-
-    // 自動監控所有 ChatGPT 回應，用以判斷何時要顯示回應按鈕
-    setTimeout(() => {
-        StartMonitoringResponse();
-    }, 1000);
-
     const checkForTextareaInput = setInterval(async () => {
         let textarea = document.getElementById('prompt-textarea')
         if (!!textarea) {
@@ -775,6 +887,14 @@
     // 處理 autoSubmit 的狀態（前提：pasteImage 已完成或未啟用）
     function maybeAutoSubmitChatGPT() {
         if (!autoSubmit || pasteImage) return;
+        if (modelPreferenceRequired && !modelPreferenceDone) {
+            const now = Date.now();
+            if (now - modelPreferenceWaitLogTs > 1000) {
+                modelLog('waiting model preference before autoSubmit');
+                modelPreferenceWaitLogTs = now;
+            }
+            return;
+        }
 
         const sendButton = document.querySelector('button[data-testid*="send-button"]');
         if (sendButton && !sendButton.disabled) {
@@ -786,6 +906,7 @@
 
     // 使用高頻輪詢是因為 ChatGPT 的按鈕/輸入框會動態建立，且貼圖/送出需要抓「可操作」的瞬間。
     setInterval(async () => {
+        await maybeApplyChatGPTModelPreference();
         await maybePasteImageIntoChatGPT();
         maybeAutoSubmitChatGPT();
     }, 60);
@@ -824,34 +945,6 @@
         }
     }
 
-    // 由於在切換歷史紀錄時會重建 main 元素，所以要監聽 document.body 的事件
-    // Check if doubleClickEdit feature is enabled
-    if (featureToggles.doubleClickEdit) {
-        document.body.addEventListener('dblclick', (event) => {
-            if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
-                return;
-            }
-            // 找出最接近的對話列 DIV
-            let closestDIV = event.target.closest('div[data-message-author-role="user"]');
-            if (closestDIV) {
-                // console.log('closestDIV: ', closestDIV)
-                let btns = [...closestDIV.querySelectorAll('button')];
-                if (btns.length > 0) {
-                    let btn = btns[0];
-                    // console.log('btn: ', btn)
-                    btn.click();
-                    setTimeout(() => {
-                        let txt = closestDIV.querySelector('textarea')
-                        if (txt) {
-                            txt.selectionStart = txt.selectionEnd = txt.value.length;
-                            txt.focus();
-                        }
-                    }, 0);
-                }
-            }
-        });
-    }
-
     // Add an event listener for the Ctrl+Enter key combination on document.body
     // Check if ctrlEnter feature is enabled
     if (featureToggles.ctrlEnter) {
@@ -867,100 +960,6 @@
                         sendButton.click();
                     }
                 }
-            }
-        });
-    }
-
-    function add_markmap_button(mdLabel) {
-        if (!mdLabel) return;
-
-        const codeBlock = mdLabel.nextElementSibling?.nextElementSibling;
-        if (debug) console.debug('Code block found:', codeBlock);
-
-        const codeEl = codeBlock?.querySelector('code');
-        if (debug) console.debug('Code element found:', codeEl);
-
-        if (!codeEl) return;
-
-        const btn = mdLabel.nextElementSibling?.querySelector('button');
-        if (debug) console.debug('Button found:', btn);
-
-        const containerDiv = btn?.parentElement?.parentElement;
-        if (!containerDiv) return;
-
-        if (containerDiv.querySelector('button[aria-label="Mindmap"]')) return;
-
-        if (debug) console.debug('Wrapper div found:', containerDiv);
-
-        const spanHtml = `<span class="" data-state="closed"><button class="flex gap-1 items-center select-none px-4 py-1" aria-label="Mindmap"><svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" width="12" viewBox="0 0 128 128" enable-background="new 0 0 128 128" xml:space="preserve"><path fill="none" stroke="#010100" stroke-width="2" opacity="1.000000" d="M76.688866,109.921104 C88.050018,115.331482 100.131790,117.192719 112.584740,117.125877 C117.595360,117.098984 120.788620,114.305405 121.104477,109.904366 C121.439659,105.234016 118.474678,101.801880 113.419678,101.228683 C111.275566,100.985550 109.030663,101.381645 106.940926,100.953491 C99.494377,99.427811 91.778465,98.498268 84.753601,95.805984 C74.877594,92.020988 69.684692,83.908684 68.234291,73.078300 C70.384644,73.078300 72.207634,73.078644 74.030617,73.078247 C86.858322,73.075493 99.686478,73.133377 112.513527,73.040070 C117.709305,73.002274 120.970772,69.862900 121.039032,65.258537 C121.107437,60.644268 117.884323,57.419498 112.785179,57.093300 C111.125771,56.987152 109.454391,57.064369 107.788483,57.064228 C94.648399,57.063137 81.508308,57.063622 68.322067,57.063622 C69.945129,45.040371 75.792297,36.744892 87.154800,33.278618 C95.306870,30.791729 104.059700,30.155739 112.593239,29.080770 C117.983620,28.401745 121.287643,25.539717 121.122673,20.684353 C120.966324,16.082565 117.653831,12.969757 112.453003,13.059167 C107.634552,13.142003 102.803261,13.490462 98.013023,14.033926 C71.598251,17.030745 56.428867,30.937811 51.926388,56.118473 C51.879574,56.380272 51.563141,56.593864 51.183678,57.063988 C40.724709,57.063988 30.076698,57.042259 19.428833,57.072033 C12.907690,57.090271 8.991345,60.245888 9.110775,65.284119 C9.227548,70.210205 12.886068,73.054855 19.251369,73.070534 C30.057989,73.097160 40.864723,73.077866 51.840267,73.077866 C53.987484,89.401680 61.400532,101.920280 76.688866,109.921104 z"/><path fill="#F5E41C" opacity="1.000000" stroke="none" d="M76.354416,109.751411 C61.400532,101.920280 53.987484,89.401680 51.840267,73.077866 C40.864723,73.077866 30.057989,73.097160 19.251369,73.070534 C12.886068,73.054855 9.227548,70.210205 9.110775,65.284119 C8.991345,60.245888 12.907690,57.090271 19.428833,57.072033 C30.076698,57.042259 40.724709,57.063988 51.183678,57.063988 C51.563141,56.593864 51.879574,56.380272 51.926388,56.118473 C56.428867,30.937811 71.598251,17.030745 98.013023,14.033926 C102.803261,13.490462 107.634552,13.142003 112.453003,13.059167 C117.653831,12.969757 120.966324,16.082565 121.122673,20.684353 C121.287643,25.539717 117.983620,28.401745 112.593239,29.080770 C104.059700,30.155739 95.306870,30.791729 87.154800,33.278618 C75.792297,36.744892 69.945129,45.040371 68.322067,57.063622 C81.508308,57.063622 94.648399,57.063137 107.788483,57.064228 C109.454391,57.064369 111.125771,56.987152 112.785179,57.093300 C117.884323,57.419498 121.107437,60.644268 121.039032,65.258537 C120.970772,69.862900 117.709305,73.002274 112.513527,73.040070 C99.686478,73.133377 86.858322,73.075493 74.030617,73.078247 C72.207634,73.078644 70.384644,73.078300 68.234291,73.078300 C69.684692,83.908684 74.877594,92.020988 84.753601,95.805984 C91.778465,98.498268 99.494377,99.427811 106.940926,100.953491 C109.030663,101.381645 111.275566,100.985550 113.419678,101.228683 C118.474678,101.801880 121.439659,105.234016 121.104477,109.904366 C120.788620,114.305405 117.595360,117.098984 112.584740,117.125877 C100.131790,117.192719 88.050018,115.331482 76.354416,109.751411 z"/></svg>心智圖</button></span>`;
-        containerDiv.insertAdjacentHTML('afterbegin', spanHtml);
-        if (debug) console.debug('Inserted Mindmap button HTML into wrapperDiv:', containerDiv);
-
-        const mindmapBtn = containerDiv.querySelector('button[aria-label="Mindmap"]');
-        if (debug) console.debug('Mindmap button found:', mindmapBtn);
-
-        let isActive = false;
-        mindmapBtn.addEventListener('click', () => {
-            if (debug) console.debug('Mindmap button clicked. Current active state:', isActive);
-
-            mdLabel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-            let mm; // the markmap instance
-
-            if (!isActive) {
-                if (debug) console.debug('Creating mindmap...');
-
-                const svgHeight = Math.min(document.documentElement.clientHeight * 3 / 5, codeBlock.clientHeight || document.documentElement.clientHeight);
-                const roundedSvgHeight = Math.round(svgHeight / 10) * 10;
-                codeBlock.innerHTML = `<svg style="width: ${codeBlock.clientWidth}px; height: ${roundedSvgHeight}px"></svg>`;
-                const svgEl = codeBlock.querySelector('svg');
-
-                svgEl.addEventListener('dblclick', async (e) => {
-                    if (debug) console.debug('SVG element double-clicked. Requesting fullscreen...');
-                    try {
-                        if (svgEl.requestFullscreen) {
-                            await svgEl.requestFullscreen();
-                        } else if (svgEl.webkitRequestFullscreen) { // Safari
-                            await svgEl.webkitRequestFullscreen();
-                        } else if (svgEl.msRequestFullscreen) { // IE11
-                            await svgEl.msRequestFullscreen();
-                        }
-                    } catch (error) {
-                        if (debug) console.error('Error attempting to enter fullscreen mode:', error);
-                    }
-                });
-
-                function handleFullscreenChange(e) {
-                    setTimeout(() => {
-                        mdLabel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        mm?.fit();
-                    }, 60);
-                }
-
-                document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-                const transformer = new window.markmap.Transformer();
-                const { root, features } = transformer.transform(codeEl.textContent);
-
-                // const jsonOptions = { color: ['#1f77b4', '#ff7f0e', '#2ca02c'], colorFreezeLevel: 2 };
-                const jsonOptions = {
-                    autoFit: true,
-                    duration: 300
-                };
-                const options = window.markmap.deriveOptions(jsonOptions);
-
-                if (document.documentElement.classList.contains('dark')) {
-                    document.documentElement.classList.add('markmap-dark');
-                }
-
-                mm = window.markmap.Markmap.create(svgEl, options, root);
-
-                isActive = true;
-            } else {
-                if (debug) console.debug('Resetting code block to original content...');
-                mm?.destroy();
-                codeBlock.innerHTML = `<code>${codeEl.textContent}</code>`;
-                isActive = false;
             }
         });
     }

@@ -4,20 +4,12 @@
     // Default feature settings - all features enabled by default
     const DEFAULT_SETTINGS = {
         "chatgpttoolkit.featureToggle.autoFill": true,
-        "chatgpttoolkit.featureToggle.customPrompts": true,
-        "chatgpttoolkit.featureToggle.doubleClickEdit": true,
-        "chatgpttoolkit.featureToggle.autoContinue": true,
-        "chatgpttoolkit.featureToggle.markmap": true,
         "chatgpttoolkit.featureToggle.ctrlEnter": true
     };
 
     // Feature toggle mapping
     const FEATURE_TOGGLES = [
         { id: 'autoFillToggle', key: 'chatgpttoolkit.featureToggle.autoFill' },
-        { id: 'customPromptsToggle', key: 'chatgpttoolkit.featureToggle.customPrompts' },
-        { id: 'doubleClickEditToggle', key: 'chatgpttoolkit.featureToggle.doubleClickEdit' },
-        { id: 'autoContinueToggle', key: 'chatgpttoolkit.featureToggle.autoContinue' },
-        { id: 'markmapToggle', key: 'chatgpttoolkit.featureToggle.markmap' },
         { id: 'ctrlEnterToggle', key: 'chatgpttoolkit.featureToggle.ctrlEnter' }
     ];
 
@@ -34,14 +26,6 @@
         // Feature titles and descriptions
         document.getElementById('featureAutoFillTitle').textContent = chrome.i18n.getMessage('featureAutoFillTitle');
         document.getElementById('featureAutoFillDesc').textContent = chrome.i18n.getMessage('featureAutoFillDesc');
-        document.getElementById('featureCustomPromptsTitle').textContent = chrome.i18n.getMessage('featureCustomPromptsTitle');
-        document.getElementById('featureCustomPromptsDesc').textContent = chrome.i18n.getMessage('featureCustomPromptsDesc');
-        document.getElementById('featureDoubleClickEditTitle').textContent = chrome.i18n.getMessage('featureDoubleClickEditTitle');
-        document.getElementById('featureDoubleClickEditDesc').textContent = chrome.i18n.getMessage('featureDoubleClickEditDesc');
-        document.getElementById('featureAutoContinueTitle').textContent = chrome.i18n.getMessage('featureAutoContinueTitle');
-        document.getElementById('featureAutoContinueDesc').textContent = chrome.i18n.getMessage('featureAutoContinueDesc');
-        document.getElementById('featureMarkmapTitle').textContent = chrome.i18n.getMessage('featureMarkmapTitle');
-        document.getElementById('featureMarkmapDesc').textContent = chrome.i18n.getMessage('featureMarkmapDesc');
         document.getElementById('featureCtrlEnterTitle').textContent = chrome.i18n.getMessage('featureCtrlEnterTitle');
         document.getElementById('featureCtrlEnterDesc').textContent = chrome.i18n.getMessage('featureCtrlEnterDesc');
     }

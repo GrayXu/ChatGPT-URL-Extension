@@ -103,20 +103,38 @@
     // 為了相容於一開始的設計，怕使用者傳入不合格式的 prompt 內容，所以要特殊處理
     function flexiblePromptDetection(hash, locationSearch) {
         let prompt = "";
+        const knownParamKeys = new Set([
+            "prompt",
+            "autoSubmit",
+            "pasteImage",
+            "tool",
+            "think",
+            "extendedthink",
+            "debugModel",
+        ]);
+        const segments = (hash || "").split("&");
+        const promptIndex = segments.findIndex(segment => segment.startsWith("prompt="));
+        if (promptIndex === -1) return null;
 
-        // 找到 prompt= 的位置 (假設 prompt 參數總是在最後一位)
-        const promptIndex = hash.indexOf("prompt=");
+        const firstPromptSegment = segments[promptIndex];
+        prompt = firstPromptSegment.substring("prompt=".length);
 
-        if (promptIndex === -1) {
-            // 沒有找到 prompt 參數
-            return null;
-        }
+        // 若 prompt 內容使用了 encodeURI，可能會把 `&` 留在原文裡，
+        // 這會讓 prompt 在 split('&') 後被切成多段。
+        // 這裡會把後續「不像已知參數」的 segment 接回 prompt。
+        for (let i = promptIndex + 1; i < segments.length; i++) {
+            const segment = segments[i];
+            if (!segment) continue;
 
-        if (promptIndex === 0) {
-            prompt = getUriComponent(hash, "prompt");
-        } else {
-            // prompt 不是第一個參數（假設在最後），從 prompt= 開始提取
-            prompt = hash.substring(promptIndex + "prompt".length + 1);
+            const eqIndex = segment.indexOf("=");
+            if (eqIndex > 0) {
+                const key = segment.substring(0, eqIndex);
+                if (knownParamKeys.has(key)) {
+                    break;
+                }
+            }
+
+            prompt += `&${segment}`;
         }
 
         // 沒有 prompt 就不處理了
@@ -169,6 +187,12 @@
         const autoSubmit = qs.get("autoSubmit") === "1" || qs.get("autoSubmit") === "true";
         const pasteImage = qs.get("pasteImage") === "1" || qs.get("pasteImage") === "true";
         const tool = (qs.get("tool") || "").toLowerCase();
+        const thinkSpecified = qs.has("think");
+        const extendedThinkSpecified = qs.has("extendedthink");
+        const think = thinkSpecified && (qs.get("think") === "1" || (qs.get("think") || "").toLowerCase() === "true");
+        const extendedThink = extendedThinkSpecified && (qs.get("extendedthink") === "1" || (qs.get("extendedthink") || "").toLowerCase() === "true");
+        const debugModelSpecified = qs.has("debugModel");
+        const debugModel = debugModelSpecified && (qs.get("debugModel") === "1" || (qs.get("debugModel") || "").toLowerCase() === "true");
 
         // 為了處理一些不合規定的 prompt 參數，所以要實作客製化的參數解析邏輯
         prompt = flexiblePromptDetection(hash, locationSearch) || prompt;
@@ -178,11 +202,30 @@
             prompt = b64DecodeUnicode(prompt);
         }
 
+        let modelIntent = "keep";
+        if (extendedThink) {
+            // extendedthink=1 最高優先，不管 think 是什麼值
+            modelIntent = "thinking_extended";
+        } else if (thinkSpecified && !think) {
+            // think=0/false 明確要求 Instant
+            modelIntent = "instant";
+        } else if (think) {
+            // think=1 且 extendedthink!=1，使用 Thinking 預設思考強度
+            modelIntent = "thinking_default";
+        }
+
         return {
             prompt,
             autoSubmit,
             pasteImage,
             tool,
+            think,
+            thinkSpecified,
+            extendedThink,
+            extendedThinkSpecified,
+            debugModel,
+            debugModelSpecified,
+            modelIntent,
         };
     }
 
@@ -195,4 +238,3 @@
         parseToolkitHash,
     };
 });
-
