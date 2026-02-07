@@ -2,7 +2,7 @@
     "manifest_version": 3,
     "name": "ChatGPT-URL-Extension",
     "description": "Use URL hash parameters to drive ChatGPT faster.",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "author": "Gray",
     "icons": {
       "16": "images/icon-16.png",

@@ -5,7 +5,7 @@
 `ChatGPT-URL-Extension` 是一个专门服务于 ChatGPT 的浏览器扩展，核心目标只有一个：  
 **通过 URL hash 参数让你在浏览器地址栏里就可以异步发起不同类型的 ChatGPT 对话请求**。
 
-如你可以直接在 Chrome 的自定义搜索引擎里配置 ChatGPT 为 `https://chatgpt.com/#prompt=%s&autoSubmit=1&extendedthink=1` 来快速发起extended thinking对话。而配置一个 ChatGPT-Instant 来使用 `think=0` 快速发起简单的instant对话。
+如你可以直接在 Chrome 的自定义搜索引擎里配置 ChatGPT 为 `https://chatgpt.com/#autoSubmit=1&extendedthink=1&prompt=%s` 来快速发起extended thinking对话。而配置一个 ChatGPT-Instant 来使用 `think=0` 快速发起简单的instant对话。
 
 ## 支持范围
 

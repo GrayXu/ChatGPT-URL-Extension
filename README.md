@@ -5,7 +5,7 @@
 `ChatGPT-URL-Extension` is a browser extension focused on one thing:  
 **use URL hash parameters so you can trigger different types of ChatGPT conversations directly from your browser address bar**.
 
-For example, you can configure Chrome custom search with `https://chatgpt.com/#prompt=%s&autoSubmit=1&extendedthink=1` to quickly start an extended thinking chat.  
+For example, you can configure Chrome custom search with `https://chatgpt.com/#autoSubmit=1&extendedthink=1&prompt=%s` to quickly start an extended thinking chat.  
 You can also configure another entry like `ChatGPT-Instant` with `think=0` to quickly start a lightweight instant chat.
 
 ## Scope
